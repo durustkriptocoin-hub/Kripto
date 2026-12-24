@@ -1,0 +1,58 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#10202b;--line:#29404f;--tx:#e8f0f2;--mu:#8ea6b3;--up:#3fc1a0;--dn:#ee6f7c;--sel:#f2c14e}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif;padding:12px}
+button{background:none;border:1px solid var(--line);color:var(--tx);padding:8px 14px;border-radius:6px;font:inherit}
+button.on{border-color:var(--sel);color:var(--sel)}
+.r{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.r b{display:block}.mu{color:var(--mu);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}
+.p{font-size:24px;font-weight:700}canvas{width:100%;height:300px}
+</style></head><body>
+<div id="tabs"></div><p class="mu" id="st"></p><div id="v"></div>
+<p class="mu">Puan yükselme olasılığı değildir, göstergelerin şu anki durumunu özetler. Yatırım tavsiyesi değildir.</p>
+<script>
+const API='https://fapi.binance.com/fapi/v1/',$=i=>document.getElementById(i);
+let tf='15m',sym=null,coins=null,run=0;
+const get=async u=>{const r=await fetch(API+u);if(!r.ok)throw Error(r.status);return r.json()};
+function ema(a,n){let k=2/(n+1),e=a[0];return a.map(x=>e=x*k+e*(1-k))}
+function rsi(c,n=14){let g=0,l=0;for(let i=1;i<c.length;i++){let d=c[i]-c[i-1],m=i<=n?1/n:null,u=Math.max(d,0),w=Math.max(-d,0);if(m){g+=u*m;l+=w*m}else{g=(g*(n-1)+u)/n;l=(l*(n-1)+w)/n}}return g+l?100*g/(g+l):50}
+function analyze(k){
+ const d=k.slice(0,-1),c=d.map(x=>+x[4]),v=d.map(x=>+x[5]),n=c.length-1;
+ const e20=ema(c,20),e50=ema(c,50),a=ema(c,12),b=ema(c,26),m=a.map((x,i)=>x-b[i]),s=ema(m,9),h=m[n]-s[n],hp=m[n-1]-s[n-1],R=rsi(c);
+ const va=v.slice(-21,-1).reduce((x,y)=>x+y,0)/20,vr=va?v[n]/va:1,green=c[n]>c[n-1];
+ const items=[
+  ['Trend (EMA20 / EMA50)',e20[n]>e50[n]?25:0,25,e20[n]>e50[n]?'Yukarı':'Aşağı'],
+  ['Fiyat / EMA20',c[n]>e20[n]?20:0,20,c[n]>e20[n]?'Ortalamanın üstünde':'Ortalamanın altında'],
+  ['MACD ivmesi',(h>0?15:0)+(h>hp?10:0),25,(h>0?'Pozitif':'Negatif')+(h>hp?', güçleniyor':', zayıflıyor')],
+  ['RSI',R>70?5:R>=50?20:R>=30?8:10,20,R.toFixed(0)+(R>70?' aşırı alım':R<30?' aşırı satım':'')],
+  ['Hacim',vr>1.2&&green?10:green?5:0,10,'Ortalamanın '+vr.toFixed(1)+' katı']];
+ return{items,score:items.reduce((x,i)=>x+i[1],0),e20:ema(k.map(x=>+x[4]),20),e50:ema(k.map(x=>+x[4]),50)}}
+const cls=s=>s>=60?'up':s<=40?'dn':'mu';
+async function loadCoins(){
+ if(!coins){const x=await get('exchangeInfo');coins=new Set(x.symbols.filter(s=>s.status=='TRADING'&&s.contractType=='PERPETUAL'&&s.quoteAsset=='USDT'&&(!s.underlyingType||s.underlyingType=='COIN')).map(s=>s.symbol))}
+ return(await get('ticker/24hr')).filter(t=>coins.has(t.symbol)).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,20)}
+function chart(k,a){
+ const cv=document.querySelector('canvas'),W=cv.width=cv.clientWidth*2,H=cv.height=600,g=cv.getContext('2d'),d=k.slice(-60),o=k.length-d.length;
+ const hi=Math.max(...d.map(x=>+x[2])),lo=Math.min(...d.map(x=>+x[3])),y=p=>20+(hi-p)/(hi-lo||1)*(H-40),w=W/d.length;
+ d.forEach((x,i)=>{g.fillStyle=g.strokeStyle=+x[4]>=+x[1]?'#3fc1a0':'#ee6f7c';let m=i*w+w/2;g.lineWidth=2;g.beginPath();g.moveTo(m,y(+x[2]));g.lineTo(m,y(+x[3]));g.stroke();g.fillRect(i*w+2,Math.min(y(+x[1]),y(+x[4])),w-4,Math.max(2,Math.abs(y(+x[1])-y(+x[4]))))});
+ [[a.e20,'#f2c14e'],[a.e50,'#7fb2ff']].forEach(([e,col])=>{g.strokeStyle=col;g.lineWidth=3;g.beginPath();d.forEach((x,i)=>g[i?'lineTo':'moveTo'](i*w+w/2,y(e[o+i])));g.stroke()});
+ g.fillStyle='#8ea6b3';g.font='22px sans-serif';g.fillText(hi,6,18);g.fillText(lo,6,H-4)}
+async function show(){
+ const id=++run;
+ $('tabs').innerHTML=(sym?'<button onclick="go(null)">Geri</button> ':'')+['15m','1h','4h'].map((t,i)=>`<button class="${t==tf?'on':''}" onclick="setTf('${t}')">${['15 dk','1 saat','4 saat'][i]}</button>`).join(' ');
+ $('st').textContent='Yükleniyor…';
+ try{
+  if(sym){const k=await get(`klines?symbol=${sym}&interval=${tf}&limit=200`);if(id!=run)return;
+   if(k.length<60){$('v').innerHTML='';$('st').textContent='Bu coin için yeterli veri yok.';return}
+   const a=analyze(k);
+   $('v').innerHTML=`<div class="r"><span class="p">${sym}<br>${+k.at(-1)[4]}</span><span class="p ${cls(a.score)}">${a.score}/100</span></div><canvas></canvas><div class="mu">Sarı: EMA20, mavi: EMA50</div>`+a.items.map(i=>`<div class="r"><span><b>${i[0]}</b><span class="mu">${i[3]}</span></span><span>${i[1]}/${i[2]}</span></div>`).join('');chart(k,a)}
+  else{const t=await loadCoins();
+   const rows=await Promise.all(t.map(async c=>{const k=await get(`klines?symbol=${c.symbol}&interval=${tf}&limit=200`);return{c,s:k.length<60?null:analyze(k).score}}));
+   if(id!=run)return;rows.sort((a,b)=>(b.s??-1)-(a.s??-1));
+   $('v').innerHTML=rows.map(({c,s})=>`<div class="r" onclick="go('${c.symbol}')"><span><b>${c.symbol}</b><span class="mu">${+c.lastPrice} </span><span class="${c.priceChangePercent>=0?'up':'dn'}">%${(+c.priceChangePercent).toFixed(2)}</span></span><span class="p ${cls(s)}">${s??'-'}</span></div>`).join('')}
+  $('st').textContent='Güncellendi: '+new Date().toLocaleTimeString('tr-TR')}
+ catch(e){if(id==run)$('st').textContent='Binance verisi alınamadı ('+e.message+'). İnternetini kontrol et; 30 saniye sonra yeniden denenecek.'}}
+function go(s){sym=s;$('v').innerHTML='';scrollTo(0,0);show()}
+function setTf(t){tf=t;$('v').innerHTML='';show()}
+setInterval(()=>{if(!document.hidden)show()},30000);show();
+</script></body></html>
